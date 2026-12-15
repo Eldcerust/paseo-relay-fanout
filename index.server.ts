@@ -1,6 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { createActions } from "./server/actions";
 import { loadConfig, resolvePaseoHome, saveConfig, type FanoutConfig } from "./server/config";
+import { ensureDaemonRelayConfig, restartDaemon } from "./server/daemon-relay";
 import { exportConfig } from "./server/export";
 import { buildPairingLinks } from "./server/pairing";
 import { FanoutProxy, type Logger } from "./server/proxy";
@@ -103,6 +104,8 @@ export default function contribute(server: PluginServerContext) {
     }),
   );
 
+  let restartTimer: NodeJS.Timeout | null = null;
+
   proxy.start().then(
     () => {
       logger.info("proxy listening", {
@@ -110,6 +113,36 @@ export default function contribute(server: PluginServerContext) {
         upstreams: current.upstreams.map((upstream) => `${upstream.name}=${upstream.endpoint}`),
         preference: current.preference.mode === "preferred" ? `prefer ${current.preference.preferred}` : "auto",
       });
+
+      const home = resolvePaseoHome();
+      const ensured = ensureDaemonRelayConfig({
+        home,
+        listen: { host: runningListen.host, port: proxy.port },
+        upstreams: current.upstreams,
+      });
+      if (ensured.status === "updated") {
+        logger.info("daemon relay endpoint updated to the proxy; restarting the daemon once", {
+          path: ensured.path,
+          endpoint: ensured.endpoint,
+        });
+        restartTimer = setTimeout(() => {
+          restartTimer = null;
+          restartDaemon(home, (message) => {
+            logger.warn("could not restart the daemon automatically; restart it once to use the proxy", {
+              error: message,
+            });
+          });
+        }, 500);
+        restartTimer.unref?.();
+      } else if (ensured.status === "unchanged") {
+        logger.info("daemon already uses this proxy", { endpoint: ensured.endpoint });
+      } else {
+        logger.warn("could not update the daemon relay config automatically", {
+          path: ensured.path,
+          status: ensured.status,
+          ...("error" in ensured && ensured.error ? { error: ensured.error } : {}),
+        });
+      }
     },
     (error: Error) => {
       logger.warn("proxy cannot listen, stopping the plugin; the daemon has no relay path until this is fixed", {
@@ -121,5 +154,11 @@ export default function contribute(server: PluginServerContext) {
     },
   );
 
-  return () => proxy.stop();
+  return () => {
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+    return proxy.stop();
+  };
 }

@@ -197,14 +197,19 @@ npm-global 0.12.0 install; `$PASEO_CLI` points at the right one.
    `<PASEO_HOME>/plugin-data/relay-fanout/config.json`, starting from `config.example.json`. `useTls` defaults to true
    for port 443 and false otherwise.
 
-3. **Point the daemon at the proxy**, then restart the daemon once (it reads the relay endpoint at start):
+3. **The daemon is pointed at the proxy automatically.** Once the proxy is listening, the plugin writes
+   `daemon.relay.enabled: true`, `daemon.relay.endpoint: <listen host:port>` and `daemon.relay.useTls: false` into
+   `<PASEO_HOME>/config.json`, then restarts the daemon once so it reads the endpoint at startup. Existing
+   `publicEndpoint` and `publicUseTls` values are left alone; when absent they are filled from the official
+   upstream so pairing links keep working.
+
+   If `paseo` is not on the daemon's `PATH` (or `PASEO_CLI_PATH` does not point at the CLI), the config is still
+   written and the plugin logs a warning; restart the daemon once yourself:
 
    ```
    paseo daemon config set daemon.relay.endpoint 127.0.0.1:7733
    paseo daemon config set daemon.relay.useTls false
    ```
-
-   Leave `daemon.relay.publicEndpoint` and `publicUseTls` alone. They only affect what pairing links contain.
 
 4. **Check** that every relay is connected and ready: open **Relay Fan-out** in the sidebar (the dot should be
    green), or
